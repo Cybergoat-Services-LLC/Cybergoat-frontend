@@ -26,10 +26,10 @@ export async function GET() {
   const rssXml = `<?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">
   <channel>
-    <title>CyberGOAT Cybersecurity Consulting &amp; Advisory Insights</title>
+    <title>CyberGOAT Sovereign AI GRC &amp; Accredited Workforce Pathways</title>
     <link>${siteUrl}</link>
-    <description>Official RSS feed for CyberGOAT Services LLC (Dubai Silicon Oasis, UAE). EC-Council Authorized Reseller &amp; Official Distribution Partner.</description>
-    <language>en-us</language>
+    <description>Official RSS feed for CyberGOAT Services LLC (Dubai Silicon Oasis, UAE). Sovereign AI GRC SaaS (DESC ISR v3.1, UAE PDPL, CBUAE, ISO 27001) &amp; EC-Council Authorized Partner (ECRS21832).</description>
+    <language>en-ae</language>
     <pubDate>${new Date().toUTCString()}</pubDate>
     <atom:link href="${siteUrl}/rss.xml" rel="self" type="application/rss+xml"/>
     ${rssItemsXml}

@@ -4,10 +4,22 @@ import { isRateLimited, getClientIp } from '@/app/lib/rateLimit';
 import { GoogleGenAI } from '@google/genai';
 
 const VERTEX_PROJECT = process.env.GOOGLE_VERTEX_PROJECT;
-const VERTEX_LOCATION = process.env.GOOGLE_VERTEX_LOCATION || 'us-central1';
-const rawModel = process.env.GOOGLE_VERTEX_MODEL || 'gemini-2.0-flash';
-// Sanitize invalid internal preview tags (e.g. gemini-3.8-flash) to GA Vertex model
-const VERTEX_MODEL = rawModel.includes('3.8') ? 'gemini-1.5-flash' : rawModel;
+// gemini-3.8-flash (and its sibling 3.x models) only answer on the `global`
+// Vertex AI endpoint, not a regional one - a real, hard-won bug already
+// found and fixed in the sibling cybergoat-grc backend (PR #125,
+// 2026-10-12) and in Cybergoat-lms's own CallsVertexAi.php, which
+// hardcodes `locations/global` for this exact reason regardless of what
+// GOOGLE_VERTEX_LOCATION says. Calling a 3.x model against a regional
+// endpoint (e.g. the previous default, us-central1) fails outright - that
+// failure was previously misdiagnosed as "gemini-3.8-flash is an invalid
+// preview tag" and silently downgraded to gemini-1.5-flash instead of
+// fixing the real cause. gemini-3.8-flash is a real, current, GA model
+// (verified directly against Google's own model-versions and
+// deprecations pages) - it should be used, correctly, not avoided.
+const VERTEX_MODEL = process.env.GOOGLE_VERTEX_MODEL || 'gemini-3.8-flash';
+const VERTEX_LOCATION = /^gemini-[3-9]\b/.test(VERTEX_MODEL)
+  ? 'global'
+  : process.env.GOOGLE_VERTEX_LOCATION || 'us-central1';
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY;
 
 // Cached at module scope so warm serverless instances reuse the same client
@@ -156,7 +168,6 @@ User Question: ${message}`;
     let candidateReply: string | undefined;
     let vertexError: string | undefined;
 
-    // Try primary model
     try {
       const result = await Promise.race([
         vertexClient.models.generateContent({
@@ -168,28 +179,9 @@ User Question: ${message}`;
         ),
       ]);
       candidateReply = result.text;
-    } catch (primaryErr: any) {
-      vertexError = primaryErr?.message || String(primaryErr);
-      console.warn(`Primary Vertex AI call (${VERTEX_MODEL}) failed, trying gemini-1.5-flash:`, primaryErr);
-
-      // Resilient retry with universally supported gemini-1.5-flash
-      if (VERTEX_MODEL !== 'gemini-1.5-flash') {
-        try {
-          const fallbackResult = await Promise.race([
-            vertexClient.models.generateContent({
-              model: 'gemini-1.5-flash',
-              contents: fullPrompt,
-            }),
-            new Promise<never>((_, reject) =>
-              setTimeout(() => reject(new Error('Vertex fallback timed out')), 8000)
-            ),
-          ]);
-          candidateReply = fallbackResult.text;
-        } catch (secondaryErr: any) {
-          vertexError = `${vertexError} | Fallback: ${secondaryErr?.message || String(secondaryErr)}`;
-          console.warn('Fallback Vertex AI call (gemini-1.5-flash) failed:', secondaryErr);
-        }
-      }
+    } catch (primaryErr: unknown) {
+      vertexError = primaryErr instanceof Error ? primaryErr.message : String(primaryErr);
+      console.warn(`Vertex AI call (${VERTEX_MODEL} @ ${VERTEX_LOCATION}) failed:`, primaryErr);
     }
 
     const isDebug = req.headers.get('x-debug-chat') === 'cybergoat-debug';
@@ -198,7 +190,7 @@ User Question: ${message}`;
       return NextResponse.json({
         reply: candidateReply,
         source: 'gemini+kb',
-        ...(isDebug ? { debug: { model: VERTEX_MODEL, status: 'success' } } : {}),
+        ...(isDebug ? { debug: { model: VERTEX_MODEL, location: VERTEX_LOCATION, status: 'success' } } : {}),
       });
     }
 
@@ -218,7 +210,7 @@ User Question: ${message}`;
     return NextResponse.json({
       reply: smartReply,
       source: 'smart-fallback',
-      ...(isDebug ? { debug: { model: VERTEX_MODEL, error: vertexError } } : {}),
+      ...(isDebug ? { debug: { model: VERTEX_MODEL, location: VERTEX_LOCATION, error: vertexError } } : {}),
     });
   } catch (error) {
     console.error('API Handler Error:', error);
